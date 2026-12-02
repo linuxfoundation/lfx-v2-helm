@@ -435,9 +435,6 @@ type vote_response
     # @fgadoc:alias Voter
     # @fgadoc:jtbd Submit & update a vote response
     define owner: [user]
-    # `writer` is the voter who owns this response plus whoever can manage the
-    # parent vote (e.g. resend this voter's email). `owner` stays separate so
-    # only the voter can submit and update their own response.
     define writer: owner or writer from vote
     # @fgadoc:jtbd View a vote response
     define auditor: owner or auditor from vote
