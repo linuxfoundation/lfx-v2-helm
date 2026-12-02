@@ -471,11 +471,12 @@ tests:
           campaign_manager: true
           marketing_auditor: true
 
-  # A vote response's `writer` is inherited only from its vote's `writer`, so
-  # the people who manage a vote can manage each voter's response in it (e.g.
-  # resend that voter's email). The voter who owns the response, and anyone
-  # who can only audit the vote, can still read it but cannot manage it.
-  - name: only a vote's managers are writers of its vote responses
+  # A vote response's `writer` is its owner plus the vote's `writer`, so the
+  # people who manage a vote can manage each voter's response in it (e.g.
+  # resend that voter's email), and a voter can manage their own response but
+  # not another voter's. Managers do not become the response's `owner`, and
+  # anyone who can only audit the vote can read the response but not manage it.
+  - name: a vote response's writers are its owner and the vote's managers
     tuples:
       - user: vote:v1
         relation: vote
@@ -484,6 +485,9 @@ tests:
         relation: owner
         object: vote_response:vr1
       - user: user:voter
+        relation: participant
+        object: vote:v1
+      - user: user:other_voter
         relation: participant
         object: vote:v1
       - user: user:w
@@ -498,12 +502,19 @@ tests:
         assertions:
           writer: true
           auditor: true
+          owner: false
       - user: user:voter
         object: vote_response:vr1
         assertions:
-          writer: false
+          writer: true
           auditor: true
           owner: true
+      - user: user:other_voter
+        object: vote_response:vr1
+        assertions:
+          writer: false
+          auditor: false
+          owner: false
       - user: user:a
         object: vote_response:vr1
         assertions:
