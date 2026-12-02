@@ -94,6 +94,11 @@ Consumers filter on event and variant:
   Subjects that predate this rule and have no collection (`lfx.index.<type>`,
   `lfx.lookup_v1_mapping`) are grandfathered. Every new subject has a
   collection.
+- Inbox prefixes are an exception to the `_` rule: `<client-name>` in
+  `_INBOX.<client-name>` is the Kubernetes deployment name verbatim, hyphens
+  included, because it also identifies the client's NATS connection and NKey
+  user. It must be a single token, so a deployment name used as a client name
+  must not contain dots.
 
 ## 3. Delivery
 
@@ -139,14 +144,23 @@ Consumers filter on event and variant:
 Replies to RPCs, JetStream publish acknowledgements and pulled consumer
 messages are all delivered to the caller's inbox.
 
-- Every service sets a per-service inbox prefix, `_INBOX.<service>`, and may
-  subscribe only to `_INBOX.<service>.>`. In Go:
-  `nats.Connect(url, nats.CustomInboxPrefix("_INBOX.committee-service"))`.
+- Every service sets a per-service inbox prefix, `_INBOX.<client-name>`, and
+  may subscribe only to `_INBOX.<client-name>.>`. `<client-name>` is the
+  service's Kubernetes deployment name, which it also sets as its NATS
+  connection name (see section 2 for the token exception). In Go:
+
+  ```go
+  nc, err := nats.Connect(url,
+      nats.Name("lfx-v2-committee-service"),
+      nats.CustomInboxPrefix("_INBOX.lfx-v2-committee-service"),
+  )
+  ```
+
   The `jetstream` package uses the connection's inboxes, so this covers
   JetStream publish acknowledgements and consumer fetches too. The prefix
   must be dotted: NATS wildcards match whole tokens only, so `_INBOX.>`
-  matches `_INBOX.<service>.<random>` but would not match a single-token
-  prefix such as `_INBOX_<service>`.
+  matches `_INBOX.<client-name>.<random>` but would not match a
+  single-token prefix such as `_INBOX_<client-name>`.
 - A service that answers RPCs may publish to `_INBOX.>`. Each inbox ends in
   a random token that only the caller and the collection owner (the only
   subscriber to the request subject) see, so another service cannot target a
@@ -195,7 +209,7 @@ subscribe:
   allow:
     - "lfx.indexer.>"
     - "lfx.index.>"                  # Grandfathered, until retired.
-    - "_INBOX.indexer.>"
+    - "_INBOX.lfx-v2-indexer-service.>"
 ```
 
 **committee-service**
@@ -214,7 +228,7 @@ publish:
 subscribe:
   allow:
     - "lfx.committee.>"              # Collection owned by committee-service.
-    - "_INBOX.committee-service.>"
+    - "_INBOX.lfx-v2-committee-service.>"
 ```
 
 **meeting-service**
@@ -233,7 +247,7 @@ publish:
 subscribe:
   allow:
     - "lfx.meeting.>"                # Collection owned by meeting-service.
-    - "_INBOX.meeting-service.>"
+    - "_INBOX.lfx-v2-meeting-service.>"
 ```
 
 What these show:
@@ -249,7 +263,7 @@ What these show:
 To derive the allow-list for a new service:
 
 1. Subscribe to `lfx.<collection>.>` for each collection it owns, and to
-   `_INBOX.<service>.>`. Configure the client with the same inbox prefix.
+   `_INBOX.<client-name>.>`. Configure the client with the same inbox prefix.
 2. If it owns a collection, publish to `_INBOX.>` so it can reply.
 3. Publish to each RPC subject it calls, and to
    `lfx.indexer.index.<type>` for each object type it owns.
@@ -293,11 +307,11 @@ event namespace uses **one stream per source**:
 - The owning service sets the maximum age for its source based on how long
   its consumers may need to catch up. For example, `identity` keeps at least
   7 days, and `indexer` may use about 72 hours.
-- Consumers of `lfx-events.>` are created as NACK `Consumer` custom
-  resources in the consuming service's Helm chart, not dynamically at service
-  startup. The resource sets the durable name, filter subject, deliver policy
-  and acknowledgement policy, so what a service reads is reviewed in its
-  chart and cannot be widened at runtime (section 4).
+- Consumers on event streams (the per-source streams above) are created as
+  NACK `Consumer` custom resources in the consuming service's Helm chart, not
+  dynamically at service startup. The resource sets the durable name, filter
+  subject, deliver policy and acknowledgement policy, so what a service reads
+  is reviewed in its chart and cannot be widened at runtime (section 4).
 - Consumers are durable. A consumer that starts late, or resumes after
   downtime, continues from its last acknowledged message as long as that
   message is still within the stream's retention. A new consumer chooses its
