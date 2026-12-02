@@ -40,6 +40,9 @@ Repo-owned implementation guidance lives under `docs/`:
   chart conventions (HTTPRoute, Heimdall RuleSet, ExternalSecret, NATS KV,
   probes, env wiring, native vs wrapper). Per-service repos link here from
   their own `docs/service-helm-chart.md` stubs.
+- `docs/nats-subject-conventions.md` - platform-wide NATS subject naming
+  (`lfx.` RPC and `lfx-events.` event namespaces), delivery rules,
+  per-service permission templates, and event stream ownership.
 
 Existing agent skills under `.agents/skills/` remain the source for OpenFGA
 documentation maintenance:
