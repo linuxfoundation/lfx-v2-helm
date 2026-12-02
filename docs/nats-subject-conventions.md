@@ -55,10 +55,20 @@ lfx-events.<source>.<event>[.<variant>]
 
 - `source` is the function that publishes. Only the service that owns a
   source may publish under it. This is the one place where the producer is
-  part of the subject.
+  part of the subject. Each source has exactly one owning service, but a
+  service may own more than one source when its events fall into separate
+  groups (for example, with different consumers or retention needs).
 - `event` is the past-tense name of what happened (`created`, `updated`,
   `deleted`, `email_added`).
 - `variant` is one optional token, usually the object type.
+
+Whether an event has a variant is fixed by the source owner for each event:
+either every subject for that event carries a variant, or none does. An event
+that has variants is never published or consumed in its bare form, so
+`lfx-events.indexer.created` does not exist. This matters because `>`
+matches one or more tokens, never zero: the filter
+`lfx-events.indexer.created.>` would not match a bare
+`lfx-events.indexer.created`. Indexer events always carry the object type.
 
 The indexer owns the source `indexer`, which carries all notifications about
 tracked entities. Services do not publish entity events themselves. Example:
@@ -92,7 +102,9 @@ Consumers filter on event and variant:
   Publishers use a JetStream publish and check the acknowledgement, so an
   event that no stream captured fails at the publisher instead of being
   silently dropped.
-- Streams bind only subjects under `lfx-events.>`.
+- A stream binds `lfx-events.<source>.>` for a single source (or a narrower
+  subject within it). No stream binds `lfx-events.>` itself, and no stream
+  binds anything outside `lfx-events.`.
 - The RPC namespace (`lfx.`) is core NATS. No stream may bind a subject under
   `lfx.`: a stream that matches an RPC subject makes JetStream answer the
   requester with its own publish acknowledgement instead of the handler's
@@ -110,29 +122,62 @@ Consumers filter on event and variant:
 ## 4. Access control
 
 - **RPC subscribe:** only the owner of a collection may subscribe to
-  `lfx.<collection>.>`. Callers publish to it and receive replies on their
-  own `_INBOX.>`. A service that could subscribe to a request subject could
-  forge success replies and clear a producer's durability marker.
+  `lfx.<collection>.>`. A service that could subscribe to a request subject
+  could forge success replies and clear a producer's durability marker.
 - **RPC publish** is scoped by variant: a service may publish
   `lfx.indexer.index.<type>` only for the object types it owns. For example,
   only the meeting service may publish `lfx.indexer.index.meeting`.
 - **Event publish:** a service may publish only under
   `lfx-events.<its-source>.>`. The indexer is the only publisher under
   `lfx-events.indexer.>`.
-- **Event subscribe:** any service granted read access may consume, through a
-  durable consumer whose filter subject limits what it reads (for example
-  `lfx-events.indexer.*.committee_member`).
+- **Event subscribe:** a service reads events only through the durable
+  consumers provisioned for it (see section 6), whose filter subject limits
+  what it reads (for example `lfx-events.indexer.*.committee_member`).
+
+### Inboxes and replies
+
+Replies to RPCs, JetStream publish acknowledgements and pulled consumer
+messages are all delivered to the caller's inbox.
+
+- Every service sets a per-service inbox prefix, `_INBOX.<service>`, and may
+  subscribe only to `_INBOX.<service>.>`. In Go:
+  `nats.Connect(url, nats.CustomInboxPrefix("_INBOX.committee-service"))`.
+  The `jetstream` package uses the connection's inboxes, so this covers
+  JetStream publish acknowledgements and consumer fetches too. The prefix
+  must be dotted: NATS wildcards match whole tokens only, so `_INBOX.>`
+  matches `_INBOX.<service>.<random>` but would not match a single-token
+  prefix such as `_INBOX_<service>`.
+- A service that answers RPCs may publish to `_INBOX.>`. Each inbox ends in
+  a random token that only the caller and the collection owner (the only
+  subscriber to the request subject) see, so another service cannot target a
+  reply it has not received. Together with the per-service subscribe limit,
+  this keeps replies private without per-request response permissions.
+- Granting `_INBOX.>` for subscribe is never allowed: it would let a service
+  read every other service's replies and consumer deliveries in the same
+  account.
+
+### JetStream permissions
+
+- Publishing to a stream needs only publish permission on the event subject
+  and the service's inbox for the acknowledgement. No `$JS.API` permission is
+  needed.
+- Consumers are created by NACK, not by the service (section 6), so a
+  consuming service needs only these subjects for each consumer:
+  - `$JS.API.CONSUMER.INFO.<stream>.<durable>`
+  - `$JS.API.CONSUMER.MSG.NEXT.<stream>.<durable>`
+  - `$JS.ACK.<stream>.<durable>.>`, and `$JS.ACK.*.*.<stream>.<durable>.>`
+    for the domain-and-account acknowledgement format of newer servers.
+- Services are never granted `$JS.API.CONSUMER.CREATE.>` or any other
+  consumer create or update subject. Wildcards in a create permission act as
+  permission wildcards, not literal filter text, so a create grant can admit
+  a broader filter than intended (for example a grant ending in
+  `lfx-events.indexer.*` admits the filter `lfx-events.indexer.>`).
 
 ### Example permission sets
 
 These allow-lists are a template for per-service NATS authorization. They
-assume one stream per event source (see section 6): `indexer_events` binds
-`lfx-events.indexer.>`. Consumers are durable and created by the consuming
-service; JetStream API subjects are scoped to the stream and durable name the
-service owns.
-
-Publishers that use a JetStream publish receive the acknowledgement on their
-`_INBOX.>`; no `$JS.API` permission is needed to publish.
+assume `indexer_events` binds `lfx-events.indexer.>` (section 6), and each
+consumer's durable name is the consuming service's name.
 
 **Indexer**
 
@@ -141,14 +186,16 @@ publish:
   allow:
     - "lfx-events.indexer.>"
     - "lfx.access_check.>"           # Example of an RPC the indexer calls.
-    - "$JS.API.CONSUMER.INFO.index-events.indexer"
+    - "_INBOX.>"                     # Replies to lfx.indexer.> and lfx.index.> requests.
+    - "$JS.API.CONSUMER.INFO.index-events.indexer"      # Grandfathered stream.
     - "$JS.API.CONSUMER.MSG.NEXT.index-events.indexer"
     - "$JS.ACK.index-events.indexer.>"
+    - "$JS.ACK.*.*.index-events.indexer.>"
 subscribe:
   allow:
     - "lfx.indexer.>"
     - "lfx.index.>"                  # Grandfathered, until retired.
-    - "_INBOX.>"
+    - "_INBOX.indexer.>"
 ```
 
 **committee-service**
@@ -159,14 +206,15 @@ publish:
     - "lfx.indexer.index.committee"
     - "lfx.indexer.index.committee_member"
     - "lfx.indexer.index.committee_settings"
-    - "$JS.API.CONSUMER.CREATE.indexer_events.committee-service.lfx-events.indexer.*.meeting"
+    - "_INBOX.>"                     # Replies to lfx.committee.> requests.
     - "$JS.API.CONSUMER.INFO.indexer_events.committee-service"
     - "$JS.API.CONSUMER.MSG.NEXT.indexer_events.committee-service"
     - "$JS.ACK.indexer_events.committee-service.>"
+    - "$JS.ACK.*.*.indexer_events.committee-service.>"
 subscribe:
   allow:
     - "lfx.committee.>"              # Collection owned by committee-service.
-    - "_INBOX.>"
+    - "_INBOX.committee-service.>"
 ```
 
 **meeting-service**
@@ -177,14 +225,15 @@ publish:
     - "lfx.indexer.index.meeting"
     - "lfx.indexer.index.past_meeting"
     - "lfx.committee.get"            # Example of an RPC it calls.
-    - "$JS.API.CONSUMER.CREATE.indexer_events.meeting-service.lfx-events.indexer.*.committee_member"
+    - "_INBOX.>"                     # Replies to lfx.meeting.> requests.
     - "$JS.API.CONSUMER.INFO.indexer_events.meeting-service"
     - "$JS.API.CONSUMER.MSG.NEXT.indexer_events.meeting-service"
     - "$JS.ACK.indexer_events.meeting-service.>"
+    - "$JS.ACK.*.*.indexer_events.meeting-service.>"
 subscribe:
   allow:
     - "lfx.meeting.>"                # Collection owned by meeting-service.
-    - "_INBOX.>"
+    - "_INBOX.meeting-service.>"
 ```
 
 What these show:
@@ -193,20 +242,23 @@ What these show:
   own object types are listed.
 - No service except the indexer can publish under `lfx-events.indexer.>`.
 - Only the indexer subscribes to `lfx.index.>` and `lfx.indexer.>`.
-- A consumer's filter subject is part of the `CONSUMER.CREATE` subject, so a
-  service can only create a consumer that reads the object types it was
-  granted.
+- No service can create a consumer or change a consumer's filter; what each
+  service reads is fixed by the consumer NACK provisions for it.
+- Each service subscribes only to its own inboxes.
 
 To derive the allow-list for a new service:
 
-1. Subscribe to `lfx.<collection>.>` for each collection it owns, plus
-   `_INBOX.>`.
-2. Publish to each RPC subject it calls, and to
+1. Subscribe to `lfx.<collection>.>` for each collection it owns, and to
+   `_INBOX.<service>.>`. Configure the client with the same inbox prefix.
+2. If it owns a collection, publish to `_INBOX.>` so it can reply.
+3. Publish to each RPC subject it calls, and to
    `lfx.indexer.index.<type>` for each object type it owns.
-3. Publish to `lfx-events.<source>.>` for each event source it owns.
-4. For each durable consumer, allow `CONSUMER.CREATE` with its filter,
-   `CONSUMER.INFO`, `CONSUMER.MSG.NEXT` and `$JS.ACK` for that stream and
-   durable name.
+4. Publish to `lfx-events.<source>.>` for each event source it owns (a
+   service may own more than one).
+5. For each consumer provisioned for it, allow `CONSUMER.INFO`,
+   `CONSUMER.MSG.NEXT` and both `$JS.ACK` forms for that stream and durable
+   name.
+
 
 ## 5. Classification of existing subjects
 
@@ -218,7 +270,7 @@ To derive the allow-list for a new service:
 | `lfx.access_check.request`, `lfx.access_check.read_tuples`, `lfx.auth-service.*` | Conform to the grammar. The collection names are components, not functions, and are not renamed. |
 | `lfx.lookup_v1_mapping` | No collection; grandfathered, not renamed. |
 | `lfx.fga-sync.update_access`, `.delete_access`, `.member_put`, `.member_remove` | Conform to the grammar. Replaced by `lfx.indexer.index.<object_type>` and then retired. |
-| `lfx.<object_type>.<action>` (indexer events, for example `lfx.committee.created`) | Migrate to `lfx-events.indexer.<action>.<object_type>`. The indexer publishes both forms until every consumer has moved. |
+| `lfx.<object_type>.<action>` (indexer events, for example `lfx.committee.created`) | Migrate to `lfx-events.indexer.<action>.<object_type>`. The indexer publishes both forms until every consumer has moved. The `committee_events` stream that captures the old form is defined in the lfx-v1-sync-helper chart; the new stream is defined by the indexer. |
 | `lfx.user_profile.updated` | Migrate to `lfx-events.identity.profile_updated`. |
 | `lfx.user-email.changed` | Migrate to `lfx-events.identity.email_added`, `lfx-events.identity.email_removed` and `lfx-events.identity.primary_email_changed`. |
 | `lfx.v1-sync-helper.user.deleted` | Unchanged; retired with v1-sync-helper. |
@@ -232,7 +284,8 @@ event namespace uses **one stream per source**:
   `lfx-events.<source>.>` in its own Helm chart
   (`templates/nats-streams.yaml`; see
   [service-chart-patterns.md](service-chart-patterns.md)). Each source has
-  exactly one publisher, so the stream owner is never ambiguous.
+  exactly one owning service, so the stream owner is never ambiguous. A
+  service that owns several sources defines one stream per source.
 - There is no shared `lfx-events.>` stream, and lfx-v2-helm defines no event
   stream.
 - Event streams use limits-based retention (age and size), three replicas,
@@ -240,12 +293,18 @@ event namespace uses **one stream per source**:
 - The owning service sets the maximum age for its source based on how long
   its consumers may need to catch up. For example, `identity` keeps at least
   7 days, and `indexer` may use about 72 hours.
+- Consumers of `lfx-events.>` are created as NACK `Consumer` custom
+  resources in the consuming service's Helm chart, not dynamically at service
+  startup. The resource sets the durable name, filter subject, deliver policy
+  and acknowledgement policy, so what a service reads is reviewed in its
+  chart and cannot be widened at runtime (section 4).
 - Consumers are durable. A consumer that starts late, or resumes after
   downtime, continues from its last acknowledged message as long as that
   message is still within the stream's retention. A new consumer chooses its
   deliver policy (`all`, or `new` when history is not needed).
-- Read limits within a source use the consumer filter subject and the
-  permissions in section 4.
+- The consumer resource names the source's stream, which is defined in
+  another service's chart. NACK reconciles the consumer once that stream
+  exists.
 
 ## 7. Related
 
