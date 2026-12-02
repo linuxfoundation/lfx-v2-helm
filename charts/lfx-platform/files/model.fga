@@ -435,8 +435,7 @@ type vote_response
     # @fgadoc:alias Voter
     # @fgadoc:jtbd Submit & update a vote response
     define owner: [user]
-    # We don't need a separate `writer` relation defined as just `owner`:
-    # we use the `owner` relation directly in our access checks.
+    define writer: owner or writer from vote
     # @fgadoc:jtbd View a vote response
     define auditor: owner or auditor from vote
 
