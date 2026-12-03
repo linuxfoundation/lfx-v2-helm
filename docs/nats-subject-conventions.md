@@ -233,7 +233,7 @@ publish:
     - "lfx.*.updated"
     - "lfx.*.deleted"
     - "lfx.access_check.>"           # Example of an RPC the indexer calls.
-    - "_INBOX.>"                     # Replies to lfx.indexer.> and lfx.index.> requests.
+    - "_INBOX.>"                     # Replies to lfx.indexer.> requests.
     - "$JS.API.CONSUMER.INFO.index-events.indexer"      # Grandfathered stream.
     - "$JS.API.CONSUMER.MSG.NEXT.index-events.indexer"
     - "$JS.ACK.index-events.indexer.>"
