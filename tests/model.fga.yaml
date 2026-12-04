@@ -128,18 +128,37 @@ tests:
         assertions:
           writer_guard: false
 
-  # Ownership reaches the child through the "owner from parent" fallback, which
-  # the migration removes at the end. That makes the `owner` cascade itself
-  # transitional — but only that. The write and read access ownership confers
-  # keeps reaching the child afterwards, because `owner` feeds `writer` and a
-  # direct `writer` grant is deliberately allowed to cascade — which is why the
-  # write and read guards are checked here alongside `owner`. Those two are the
-  # half that survives dropping the fallback.
-  - name: ownership reaches the child while its parent fallback remains
+  # A global ownership grant applies only to the project that carries it. The
+  # write and read access ownership confers still reach a child because `owner`
+  # feeds `writer`, and a direct `writer` grant is deliberately allowed to
+  # cascade.
+  - name: global ownership itself stays on its granted project
     tuples:
       - user: team:global-team#member
         relation: global_owner
         object: project:parent
+    check:
+      - user: user:teamster
+        object: project:parent
+        assertions:
+          owner: true
+          writer_guard: true
+          auditor_guard: true
+      - user: user:teamster
+        object: project:child
+        assertions:
+          owner: false
+          writer_guard: true
+          auditor_guard: true
+
+  - name: per-project global ownership grants owner on each project
+    tuples:
+      - user: team:global-team#member
+        relation: global_owner
+        object: project:parent
+      - user: team:global-team#member
+        relation: global_owner
+        object: project:child
     check:
       - user: user:teamster
         objects:
@@ -147,22 +166,15 @@ tests:
           - project:child
         assertions:
           owner: true
-          writer_guard: true
-          auditor_guard: true
 
   # The marketing counterpart also reaches the child, but for a different reason
   # and with a different lifetime.
   #
   # global_marketing_ops carries no "from parent" itself. It reaches descendants
   # because it composes into marketing_auditor, and marketing_auditor cascades
-  # in its own right. Unlike the ownership fallback above, that cascade is not
-  # part of the migration and is not scheduled for removal, so this behavior is
-  # permanent rather than a rollout window.
-  #
-  # It also is not new: marketing_ops already cascades today, and the comment on
-  # campaign_manager in model.fga records that a marketing_ops grant high in the
-  # hierarchy is expected to flow down to every descendant. Composing the global
-  # relation into marketing_auditor preserves that rather than changing it.
+  # in its own right. Marketing read continues to cascade after ownership stops
+  # cascading and is not scheduled for removal, so this behavior is permanent
+  # rather than a rollout window.
   #
   # The consequence is that marketing is only safe while it is exempt from
   # whatever rule decides which projects a global grant is withheld from. If
@@ -208,6 +220,57 @@ tests:
           auditor_guard: false
           writer_guard: false
           viewer: false
+
+  # The general form of the check above. A global relation reaches descendants
+  # only by composing into a relation that carries "from parent", so the read and
+  # write counterparts must stay out of every one of them — writer, auditor and
+  # marketing_auditor — and then no relation on the child can be reached.
+  # global_owner (through owner, which feeds writer) and global_marketing_ops
+  # (through marketing_auditor) are the two exemptions, asserted above.
+  #
+  # The relation lists are explicit because the test runner cannot enumerate
+  # them. A new relation on the project type belongs in both lists.
+  - name: the read and write counterparts compose into no inheriting relation
+    tuples:
+      - user: team:global-team#member
+        relation: global_auditor
+        object: project:parent
+      - user: team:global-team#member
+        relation: global_writer
+        object: project:parent
+    check:
+      - user: user:teamster
+        object: project:parent
+        assertions:
+          owner: false
+          writer: false
+          auditor: false
+          marketing_auditor: false
+      - user: user:teamster
+        object: project:child
+        assertions:
+          global_owner: false
+          global_writer: false
+          global_auditor: false
+          global_marketing_ops: false
+          owner: false
+          writer: false
+          mentorship_program_admin: false
+          mentorship_program_creator: false
+          auditor: false
+          writer_guard: false
+          auditor_guard: false
+          meeting_coordinator: false
+          meetings_creator: false
+          executive_director: false
+          marketing_auditor: false
+          campaign_manager: false
+          viewer: false
+      - user: user:teamster
+        object: committee:c2
+        assertions:
+          writer: false
+          auditor: false
 
   # Why the derived relation and the child types are composed and re-pointed: a
   # global grant on one project, with no root tuple anywhere, must still reach
@@ -263,22 +326,16 @@ tests:
           organizer: true
           auditor: true
 
-  # A global write grant confers write, and not read of the project object
-  # itself. This is deliberate, and asserted so it reads as a decision rather
-  # than an oversight.
+  # A global write grant also reads the project it is written to, as a directly
+  # granted writer does.
   #
   # The project's own `auditor` composes the bare `writer` grant, not
-  # `writer_guard`, so global_writer does not arrive at `auditor`, and therefore
-  # not at `auditor_guard`, `viewer`, or `project_membership` — whose read side
-  # is reached only through `auditor_guard from project`. A *directly* granted
-  # writer does get all of those, so the two differ on purpose.
-  #
-  # Nothing is lost by this. No team holds a `writer` grant today: `writer` is
-  # `[user]` only, so the project relations a team can be granted are `owner`
-  # and `auditor`, and both keep every surface when swapped for their global
-  # counterpart. A team that needs write *and* read is granted global_writer and
-  # global_auditor, exactly as `owner` and `auditor` are granted separately now.
-  - name: a global write grant does not confer read of the project itself
+  # `writer_guard`, so global_writer does not arrive at `auditor`. It reaches the
+  # read guard because `auditor_guard` lists it directly, and through the guard
+  # it reaches `viewer` and `project_membership`, whose read side is reached
+  # only through `auditor_guard from project`. Bare `auditor` stays false, so
+  # the read does not cascade: the child assertions above still hold.
+  - name: a global write grant confers read of the project itself
     tuples:
       - user: team:global-team#member
         relation: global_writer
@@ -289,12 +346,12 @@ tests:
         assertions:
           writer_guard: true
           auditor: false
-          auditor_guard: false
-          viewer: false
+          auditor_guard: true
+          viewer: true
       - user: user:teamster
         object: project_membership:pm1
         assertions:
-          auditor: false
+          auditor: true
       # The child types are unaffected: each composes its own writer into its
       # own auditor, so write access still carries read of the sub-resource.
       - user: user:teamster
@@ -413,6 +470,61 @@ tests:
           auditor: true
           campaign_manager: true
           marketing_auditor: true
+
+  # A vote response's `writer` is its owner plus the vote's `writer`, so the
+  # people who manage a vote can manage each voter's response in it (e.g.
+  # resend that voter's email), and a voter can manage their own response but
+  # not another voter's. Managers do not become the response's `owner`, and
+  # anyone who can only audit the vote can read the response but not manage it.
+  - name: a vote response's writers are its owner and the vote's managers
+    tuples:
+      - user: vote:v1
+        relation: vote
+        object: vote_response:vr1
+      - user: user:voter
+        relation: owner
+        object: vote_response:vr1
+      - user: user:voter
+        relation: participant
+        object: vote:v1
+      - user: user:other_voter
+        relation: participant
+        object: vote:v1
+      - user: user:w
+        relation: writer
+        object: project:parent
+      - user: user:a
+        relation: auditor
+        object: project:parent
+    check:
+      - user: user:w
+        object: vote_response:vr1
+        assertions:
+          writer: true
+          auditor: true
+          owner: false
+      - user: user:voter
+        object: vote_response:vr1
+        assertions:
+          writer: true
+          auditor: true
+          owner: true
+      - user: user:other_voter
+        object: vote_response:vr1
+        assertions:
+          writer: false
+          auditor: false
+          owner: false
+      - user: user:a
+        object: vote_response:vr1
+        assertions:
+          writer: false
+          auditor: true
+      - user: user:stranger
+        object: vote_response:vr1
+        assertions:
+          writer: false
+          auditor: false
 
   # The change is inert on delivery: with no global tuple written, a global team
   # member has nothing and the existing direct grant is untouched.
@@ -627,3 +739,116 @@ tests:
           formation_team:
             users:
               - user:reviewer
+
+  - name: a committee application is visible only to its applicant and committee auditors
+    # Verifies that the committee_application viewer relation resolves to the
+    # applicant (directly) and the committee auditor (via "auditor from committee")
+    # but NOT to a plain committee member or an unrelated user.
+    tuples:
+      - user: committee:c1
+        relation: committee
+        object: committee_application:ca1
+      - user: user:applicant
+        relation: applicant
+        object: committee_application:ca1
+      - user: user:committee-auditor
+        relation: auditor
+        object: committee:c1
+      - user: user:committee-member
+        relation: member
+        object: committee:c1
+    check:
+      - user: user:applicant
+        object: committee_application:ca1
+        assertions:
+          viewer: true
+      - user: user:committee-auditor
+        object: committee_application:ca1
+        assertions:
+          viewer: true
+      - user: user:committee-member
+        object: committee_application:ca1
+        assertions:
+          viewer: false
+      - user: user:unrelated-user
+        object: committee_application:ca1
+        assertions:
+          viewer: false
+      - user: user:other-applicant
+        object: committee_application:ca1
+        assertions:
+          viewer: false
+    list_users:
+      - object: committee_application:ca1
+        user_filter:
+          - type: user
+        assertions:
+          viewer:
+            users:
+              - user:applicant
+              - user:committee-auditor
+
+  # A crowdfunding initiative must follow the project's writer_guard, not the
+  # bare writer, so a global project writer can manage initiatives attributed to
+  # that project — matching what the gateway and services check.
+  - name: a global project writer can write an initiative attributed to the project
+    tuples:
+      - user: team:global-team#member
+        relation: global_writer
+        object: project:cf-project
+      - user: project:cf-project
+        relation: project
+        object: crowdfunding_initiative:cf-attributed
+      - user: project:other-project
+        relation: project
+        object: crowdfunding_initiative:cf-elsewhere
+    check:
+      - user: user:teamster
+        object: crowdfunding_initiative:cf-attributed
+        assertions:
+          writer: true
+      - user: user:teamster
+        object: crowdfunding_initiative:cf-elsewhere
+        assertions:
+          writer: false
+
+  # A host of a past meeting may review and approve its AI summary, but must not
+  # gain the organizer rights that update or delete the past meeting. Attendees
+  # and invitees can be shown the summary, not approve it.
+  - name: a past meeting's hosts and organizers can approve its AI summary, other participants cannot
+    tuples:
+      - user: user:summary-coordinator
+        relation: meeting_coordinator
+        object: project:parent
+      - user: user:summary-host
+        relation: host
+        object: v1_past_meeting:vp1
+      - user: user:summary-attendee
+        relation: attendee
+        object: v1_past_meeting:vp1
+      - user: user:summary-invitee
+        relation: invitee
+        object: v1_past_meeting:vp1
+    check:
+      - user: user:summary-coordinator
+        object: v1_past_meeting:vp1
+        assertions:
+          organizer: true
+          summary_approver: true
+      - user: user:summary-host
+        object: v1_past_meeting:vp1
+        assertions:
+          organizer: false
+          summary_approver: true
+      - user: user:summary-attendee
+        object: v1_past_meeting:vp1
+        assertions:
+          summary_approver: false
+      - user: user:summary-invitee
+        object: v1_past_meeting:vp1
+        assertions:
+          summary_approver: false
+      - user: user:stranger
+        object: v1_past_meeting:vp1
+        assertions:
+          summary_approver: false
