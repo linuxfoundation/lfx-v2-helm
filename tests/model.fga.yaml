@@ -811,3 +811,44 @@ tests:
         object: crowdfunding_initiative:cf-elsewhere
         assertions:
           writer: false
+
+  # A host of a past meeting may review and approve its AI summary, but must not
+  # gain the organizer rights that update or delete the past meeting. Attendees
+  # and invitees can be shown the summary, not approve it.
+  - name: a past meeting's hosts and organizers can approve its AI summary, other participants cannot
+    tuples:
+      - user: user:summary-coordinator
+        relation: meeting_coordinator
+        object: project:parent
+      - user: user:summary-host
+        relation: host
+        object: v1_past_meeting:vp1
+      - user: user:summary-attendee
+        relation: attendee
+        object: v1_past_meeting:vp1
+      - user: user:summary-invitee
+        relation: invitee
+        object: v1_past_meeting:vp1
+    check:
+      - user: user:summary-coordinator
+        object: v1_past_meeting:vp1
+        assertions:
+          organizer: true
+          summary_approver: true
+      - user: user:summary-host
+        object: v1_past_meeting:vp1
+        assertions:
+          organizer: false
+          summary_approver: true
+      - user: user:summary-attendee
+        object: v1_past_meeting:vp1
+        assertions:
+          summary_approver: false
+      - user: user:summary-invitee
+        object: v1_past_meeting:vp1
+        assertions:
+          summary_approver: false
+      - user: user:stranger
+        object: v1_past_meeting:vp1
+        assertions:
+          summary_approver: false
