@@ -407,6 +407,9 @@ type v1_past_meeting
     define past_meeting_for_host_summary_view: [v1_past_meeting]
     # @fgadoc:jtbd View past meeting AI summaries
     define ai_summary_viewer: [user:*] or organizer or auditor or invitee from past_meeting_for_participant_summary_view or attendee from past_meeting_for_attendee_summary_view or host from past_meeting_for_host_summary_view
+    # Who may review, edit and approve an AI summary: the meeting's organizers and its hosts.
+    # Deliberately separate from organizer so hosts do not also gain rights to update or delete the past meeting.
+    define summary_approver: organizer or host
 
 type vote
   relations
