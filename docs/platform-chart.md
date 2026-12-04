@@ -87,12 +87,44 @@ CloudNativePG `Database` CR against the shared cluster. The connection
 string is built in `extraEnvVars` from the CloudNativePG operator's
 generated `<clusterName>-app` secret (`PGHOST`/`PGPORT`/`PGUSER`/
 `PGPASSWORD` composed into `OPENFGA_DATASTORE_URI`) rather than via
-`datastore.uri`/`uriSecret`/`existingSecret`, since splitting the
-connection across `OPENFGA_DATASTORE_URI`/`USERNAME`/`PASSWORD` hits a
-known regression in the `openfga migrate` CLI used by the migration
-initContainer (openfga/openfga#2493). Deployed environments override all
+`datastore.uri`/`uriSecret`/`existingSecret`, so no separate credentials
+secret is needed. Deployed environments override all
 of `datastore`, `extraEnvVars`, and `extraObjects` to keep using external
 RDS -- see `lfx-v2-argocd`'s `values/global/lfx-platform.yaml`.
+
+### Upgrading an existing local install
+
+An install that predates the shared CloudNativePG cluster stores OpenFGA's
+data in the bundled Bitnami PostgreSQL. After the upgrade, OpenFGA points at a
+new, empty CloudNativePG `openfga` database: the fga-operator re-creates the
+store and authorization model, but existing relationship tuples are not
+carried over. Either treat local state as disposable (reset the old
+PostgreSQL volume and let your services write their tuples again), or carry
+the data across. The Bitnami pod is removed by the upgrade, so dump the
+database **before** upgrading:
+
+```bash
+# Before upgrading: dump the Bitnami OpenFGA database.
+PGPASSWORD="$(kubectl -n lfx get secret openfga-postgresql-server \
+  -o jsonpath='{.data.password}' | base64 -d)"
+kubectl -n lfx exec lfx-platform-postgresql-0 -- \
+  env PGPASSWORD="$PGPASSWORD" \
+  pg_dump -U openfga -d openfga --clean --if-exists --no-owner --no-acl \
+  > openfga-dump.sql
+
+# Upgrade lfx-crds, then lfx-platform (see install order below).
+
+# After upgrading: stop OpenFGA, restore into the CloudNativePG database,
+# then start it again.
+kubectl -n lfx scale deployment lfx-platform-openfga --replicas=0
+kubectl -n lfx exec -i lfx-postgres-1 -- \
+  psql -U postgres -d openfga -v ON_ERROR_STOP=1 < openfga-dump.sql
+kubectl -n lfx scale deployment lfx-platform-openfga --replicas=1
+```
+
+The dump and restore preserve the store ID and tuples together, so no
+further changes are needed. Resource names assume the default release name
+`lfx-platform` and namespace `lfx`.
 
 ## Second chart: `charts/lfx-crds`
 

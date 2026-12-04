@@ -181,11 +181,12 @@ openfga:
   # postgresql subchart (disabled below). OPENFGA_DATASTORE_URI is built in
   # extraEnvVars from the CloudNativePG operator-generated
   # "<cloudNativePG.cluster.name>-app" secret, rather than via
-  # datastore.uri/uriSecret/existingSecret, so the full connection string
-  # (with embedded credentials) stays in one env var instead of being split
-  # across OPENFGA_DATASTORE_URI/USERNAME/PASSWORD -- the latter had a known
-  # regression for the `openfga migrate` CLI used by the migration
-  # initContainer below (openfga/openfga#2493).
+  # datastore.uri/uriSecret/existingSecret, so the connection string is
+  # composed directly from the operator-generated secret's keys and no
+  # separate credentials secret is needed.
+  # Existing local installs that used the bundled Bitnami PostgreSQL need to
+  # carry their data over; see "Upgrading an existing local install" in
+  # docs/platform-chart.md.
   datastore:
     engine: postgres
     migrationType: initContainer
