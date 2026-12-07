@@ -129,14 +129,17 @@ default release name `lfx-platform` and namespace `lfx`.
 
 To treat local state as disposable instead, reset the old PostgreSQL volume
 and also delete the fga-operator's `Store`, `AuthorizationModelRequest`, and
-`AuthorizationModel` resources (all named `lfx-core` by default) so the
-operator recreates them against the new database; the operator otherwise
-reuses them, leaving clients referencing store and model IDs that do not
-exist there. Once they are recreated, verify that clients pick up the new IDs
-before your services write their tuples again.
+`AuthorizationModel` resources (all named `lfx-core` by default). The operator
+otherwise reuses them, leaving clients referencing store and model IDs that do
+not exist in the new database. The `AuthorizationModelRequest` is rendered by
+the `lfx-platform` chart and the operator does nothing when it is absent, so
+rerun the `lfx-platform` Helm upgrade with the same chart and values to
+recreate it. Then verify that clients pick up the new IDs before your
+services write their tuples again.
 
 ```bash
 kubectl -n lfx delete authorizationmodelrequest,authorizationmodel,store lfx-core
+# Rerun the same helm upgrade command you used for lfx-platform.
 ```
 
 ## Second chart: `charts/lfx-crds`
