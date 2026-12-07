@@ -98,8 +98,7 @@ An install that predates the shared CloudNativePG cluster stores OpenFGA's
 data in the bundled Bitnami PostgreSQL. After the upgrade, OpenFGA points at a
 new, empty CloudNativePG `openfga` database: the fga-operator re-creates the
 store and authorization model, but existing relationship tuples are not
-carried over. Either treat local state as disposable (reset the old
-PostgreSQL volume and let your services write their tuples again), or carry
+carried over. Either treat local state as disposable (see below), or carry
 the data across. The Bitnami pod is removed by the upgrade, so dump the
 database **before** upgrading:
 
@@ -118,13 +117,27 @@ kubectl -n lfx exec lfx-platform-postgresql-0 -- \
 # then start it again.
 kubectl -n lfx scale deployment lfx-platform-openfga --replicas=0
 kubectl -n lfx exec -i lfx-postgres-1 -- \
+  env PGOPTIONS="-c role=app" \
   psql -U postgres -d openfga -v ON_ERROR_STOP=1 < openfga-dump.sql
 kubectl -n lfx scale deployment lfx-platform-openfga --replicas=1
 ```
 
-The dump and restore preserve the store ID and tuples together, so no
-further changes are needed. Resource names assume the default release name
-`lfx-platform` and namespace `lfx`.
+The restore runs with the role set to `app` so the restored tables belong to
+the user OpenFGA connects as. The dump and restore preserve the store ID and
+tuples together, so no further changes are needed. Resource names assume the
+default release name `lfx-platform` and namespace `lfx`.
+
+To treat local state as disposable instead, reset the old PostgreSQL volume
+and also delete the fga-operator's `Store`, `AuthorizationModelRequest`, and
+`AuthorizationModel` resources (all named `lfx-core` by default) so the
+operator recreates them against the new database; the operator otherwise
+reuses them, leaving clients referencing store and model IDs that do not
+exist there. Once they are recreated, verify that clients pick up the new IDs
+before your services write their tuples again.
+
+```bash
+kubectl -n lfx delete authorizationmodelrequest,authorizationmodel,store lfx-core
+```
 
 ## Second chart: `charts/lfx-crds`
 
