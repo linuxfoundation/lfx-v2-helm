@@ -1,0 +1,105 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+
+# Asserts the privacy promise of event_registration: only the registrant can
+# read a registration. Project writers and auditors, global staff, who can
+# see the event, and the public viewer wildcard on the event never reach its
+# registrations.
+name: Event registrations are visible to their registrant only
+
+model_file: ../charts/lfx-platform/files/model.fga
+
+tuples:
+  - user: user:pwriter
+    relation: writer
+    object: project:proj
+  - user: user:pauditor
+    relation: auditor
+    object: project:proj
+  - user: user:gwriter
+    relation: member
+    object: team:global-writer
+  - user: user:gauditor
+    relation: member
+    object: team:global-auditor
+  - user: team:global-writer#member
+    relation: global_writer
+    object: project:proj
+  - user: team:global-auditor#member
+    relation: global_auditor
+    object: project:proj
+  - user: project:proj
+    relation: project
+    object: event:summit
+  - user: user:*
+    relation: viewer
+    object: event:summit
+  - user: event:summit
+    relation: event
+    object: event_registration:reg-1
+  - user: user:jane
+    relation: owner
+    object: event_registration:reg-1
+
+tests:
+  - name: the registrant reads their registration
+    check:
+      - user: user:jane
+        object: event_registration:reg-1
+        assertions:
+          owner: true
+          viewer: true
+  - name: event staff, the public and other people do not
+    check:
+      - user: user:pwriter
+        object: event_registration:reg-1
+        assertions:
+          owner: false
+          viewer: false
+      - user: user:pauditor
+        object: event_registration:reg-1
+        assertions:
+          viewer: false
+      - user: user:gwriter
+        object: event_registration:reg-1
+        assertions:
+          viewer: false
+      - user: user:gauditor
+        object: event_registration:reg-1
+        assertions:
+          viewer: false
+      - user: user:someone
+        object: event_registration:reg-1
+        assertions:
+          viewer: false
+  - name: project writers organize the event and auditors audit it
+    check:
+      - user: user:pwriter
+        object: event:summit
+        assertions:
+          organizer: true
+          auditor: true
+          viewer: true
+      - user: user:pauditor
+        object: event:summit
+        assertions:
+          organizer: false
+          auditor: true
+      - user: user:someone
+        object: event:summit
+        assertions:
+          organizer: false
+          auditor: false
+          viewer: true
+  - name: global writers organize the event and global auditors audit it
+    check:
+      - user: user:gwriter
+        object: event:summit
+        assertions:
+          organizer: true
+          auditor: true
+      - user: user:gauditor
+        object: event:summit
+        assertions:
+          organizer: false
+          auditor: true

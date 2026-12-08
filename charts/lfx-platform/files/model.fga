@@ -555,3 +555,28 @@ type project_application
     define submitter: [user]
     define viewer: submitter or formation_team
     define writer: submitter or formation_team
+
+# @fgadoc:hide
+# An LFX event that people register for natively through the event service,
+# which records registrations in Cvent. Event objects are not published yet:
+# the type anchors event_registration, so access to registrations can be
+# widened to an event's organizers later without a new type.
+type event
+  relations
+    define project: [project]
+    define organizer: writer_guard from project
+    define auditor: organizer or auditor_guard from project
+    define viewer: [user:*] or auditor
+
+# @fgadoc:hide
+# One person's registration for an event, published by the event service.
+# Only the registrant may read it: no organizer, project or global relation
+# is granted, so search returns a registration to its registrant and to no
+# one else.
+type event_registration
+  relations
+    define event: [event]
+    # `owner` is the LFX user who registered.
+    # @fgadoc:alias Registrant
+    define owner: [user]
+    define viewer: owner

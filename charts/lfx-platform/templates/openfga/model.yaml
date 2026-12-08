@@ -23,8 +23,8 @@ spec:
   files/model.fga for details on these annotations.
 */}}
     - version:
-        major: 18
-        minor: 4
+        major: 19
+        minor: 0
         patch: 0
       authorizationModel: |
 {{ .Files.Get "files/model.fga" | indent 8 }}
