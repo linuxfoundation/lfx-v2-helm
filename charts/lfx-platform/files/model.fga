@@ -571,7 +571,8 @@ type event
 # @fgadoc:hide
 # One person's registration for an event, published by the event service.
 # Only the registrant may read it: no organizer, project or global relation
-# is granted, so registrations cannot be listed through search.
+# is granted, so search returns a registration to its registrant and to no
+# one else.
 type event_registration
   relations
     define event: [event]
