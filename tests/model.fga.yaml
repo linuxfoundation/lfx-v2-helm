@@ -471,6 +471,31 @@ tests:
           campaign_manager: true
           marketing_auditor: true
 
+  # A meeting coordinator manages every committee of the project they coordinate,
+  # which is what lets them attach any of those committees to a meeting. The
+  # grant is per project: it does not reach a committee of another project, and
+  # it does not make them a project writer.
+  - name: a project's meeting coordinator can manage its committees but not another project's
+    tuples:
+      - user: user:mc
+        relation: meeting_coordinator
+        object: project:parent
+    check:
+      - user: user:mc
+        object: committee:c1
+        assertions:
+          writer: true
+          auditor: true
+      - user: user:mc
+        object: committee:c2
+        assertions:
+          writer: false
+          auditor: false
+      - user: user:mc
+        object: project:parent
+        assertions:
+          writer: false
+
   # A vote response's `writer` is its owner plus the vote's `writer`, so the
   # people who manage a vote can manage each voter's response in it (e.g.
   # resend that voter's email), and a voter can manage their own response but

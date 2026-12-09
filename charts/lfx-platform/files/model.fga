@@ -184,7 +184,9 @@ type committee
     # @fgadoc:jtbd Manage committee links, folders & documents
     # @fgadoc:jtbd Generate & edit the committee weekly brief
     # @fgadoc:jtbd Create a committee survey
-    define writer: [user] or writer_guard from project
+    # meeting_coordinator from project: a project's meeting coordinators manage its
+    # committees as well as its meetings, so they can attach any of them to a meeting.
+    define writer: [user] or writer_guard from project or meeting_coordinator from project
     # @fgadoc:jtbd View committee settings
     define auditor: [user, team#member] or writer or auditor_guard from project or meeting_coordinator from project
     # @fgadoc:jtbd Invite a user to join a committee when join mode is invite_only
