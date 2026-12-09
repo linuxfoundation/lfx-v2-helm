@@ -115,7 +115,7 @@ grant assignment.
 
 #### Permission Inheritance
 
-- **Writer**: inherited from Project Writer
+- **Writer**: inherited from Project Writer, Project Meeting Coordinator
 - **Auditor**: inherited from Project Auditor, Project Meeting Coordinator
 
 ---
