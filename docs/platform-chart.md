@@ -57,7 +57,7 @@ charts/lfx-platform/templates/
 ├── openfga/
 │   ├── model.yaml          # Shared OpenFGA authorization model
 │   └── db-secrets.yaml
-├── heimdall/               # Shared Heimdall middleware + signer cert/bundle
+├── heimdall/               # Shared Heimdall middleware, signer cert/bundle, service-token RuleSet
 ├── authelia/               # Local-only auth
 ├── mailpit/                # Local-only email capture
 ├── swagger_ui/             # Aggregated OpenAPI viewer (incl. its RuleSet)
@@ -69,6 +69,35 @@ service's RuleSet `openfga_check` calls authorize against the types,
 relations, and inheritance defined in
 `charts/lfx-platform/files/model.fga` (injected into the Kubernetes
 `AuthorizationModelRequest` by `charts/lfx-platform/templates/openfga/model.yaml`).
+
+## Service tokens
+
+A service that must call another platform component with its own service
+identity (for example the committee service's audit relay publishing to the
+indexer) should not hold Heimdall's signing key. When
+`lfx.serviceTokens.enabled` is true, `templates/heimdall/service-token-ruleset.yaml`
+renders one Heimdall rule (`POST lfx.serviceTokens.path`, default
+`/internal/service-token`) used by every service:
+
+1. The caller POSTs its projected Kubernetes service-account token, with audience
+   `lfx-v2-heimdall`, to Heimdall's decision port. The `k8s_sa` authenticator
+   validates it against the cluster's service-account issuer
+   (`SERVICE_TOKEN_SA_ISSUER` in `heimdall.env`, set per environment).
+2. The `service_token_policy` authorizer allows only the service accounts listed in
+   `lfx.serviceTokens.entries`; anything else is denied.
+3. The `create_jwt` finalizer issues a Heimdall JWT whose `principal` and `aud`
+   come from the matching entry (`subject`, `principal`, `audience`) and never from
+   the request. The token is returned in the `Authorization` response header as
+   `Bearer <jwt>`; callers strip the prefix.
+
+The rule must only be reachable in-cluster: do not add an HTTPRoute for
+`lfx.serviceTokens.path`. Keep `SERVICE_TOKEN_SA_ISSUER` defined in `heimdall.env` even
+when the rule is disabled, because the `k8s_sa` authenticator is always loaded.
+
+Adding a service is one `entries` item; it needs no new rule. The consumer of the
+token (for example the indexer) still configures its own accepted principal and
+audiences. Environments that override `heimdall.mechanisms.authenticators` must
+keep the `k8s_sa` authenticator when enabling the rule.
 
 ## OpenFGA model: worked edit
 
