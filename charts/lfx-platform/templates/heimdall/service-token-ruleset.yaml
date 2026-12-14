@@ -1,0 +1,60 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+---
+{{- if and .Values.heimdall.enabled .Values.lfx.serviceTokens.enabled }}
+{{- if not .Values.lfx.serviceTokens.entries }}
+{{- fail "lfx.serviceTokens.entries must list at least one service account when lfx.serviceTokens.enabled is true" }}
+{{- end }}
+{{- $seen := dict }}
+{{- range .Values.lfx.serviceTokens.entries }}
+{{- if not (and .subject .principal .audience) }}
+{{- fail "each lfx.serviceTokens.entries item needs subject, principal and audience" }}
+{{- end }}
+{{- if not (regexMatch "^system:serviceaccount:[a-z0-9]([-a-z0-9.]*[a-z0-9])?:[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" .subject) }}
+{{- fail (printf "lfx.serviceTokens.entries subject %q must be system:serviceaccount:<namespace>:<name>" .subject) }}
+{{- end }}
+{{- if not (regexMatch "^[^@[:space:]]+@clients$" .principal) }}
+{{- fail (printf "lfx.serviceTokens.entries principal %q must be <client name>@clients" .principal) }}
+{{- end }}
+{{- if hasKey $seen .subject }}
+{{- fail (printf "lfx.serviceTokens.entries lists %q twice" .subject) }}
+{{- end }}
+{{- $_ := set $seen .subject true }}
+{{- end }}
+# One rule serves every service. The service account (Subject.ID) selects the
+# principal and audience from the entries; nothing is taken from the request.
+apiVersion: heimdall.dadrus.github.com/v1alpha4
+kind: RuleSet
+metadata:
+  name: lfx-service-token
+  namespace: {{ .Release.Namespace }}
+spec:
+  rules:
+    - id: "rule:lfx:service-token"
+      allow_encoded_slashes: "off"
+      match:
+        methods:
+          - POST
+        routes:
+          - path: {{ .Values.lfx.serviceTokens.path }}
+      execute:
+        - authenticator: k8s_sa
+        - authorizer: service_token_policy
+          config:
+            expressions:
+              - expression: |
+                  Subject.ID in [
+                  {{- range $i, $e := .Values.lfx.serviceTokens.entries }}
+                    {{ $e.subject | quote }}{{ if ne (add1 $i) (len $.Values.lfx.serviceTokens.entries) }},{{ end }}
+                  {{- end }}
+                  ]
+                message: service account is not allowed to request service tokens
+        - finalizer: create_jwt
+          config:
+            claims: |
+              {{- range $i, $e := .Values.lfx.serviceTokens.entries }}
+              {{ printf "{{ %s eq .Subject.ID %q }}" (ternary "if" "else if" (eq $i 0)) $e.subject }}
+              {"principal": {{ $e.principal | quote }}, "aud": {{ $e.audience | quote }}}
+              {{- end }}
+              {{ "{{ else }}{{ fail \"service account has no service token entry\" }}{{ end }}" }}
+{{- end }}

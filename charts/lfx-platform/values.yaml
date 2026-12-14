@@ -28,6 +28,26 @@ lfx:
     # algorithm: ecdsa
     # algorithm: rsa
 
+  # Service tokens: a single Heimdall rule where an in-cluster service presents
+  # its projected Kubernetes service-account token and receives a Heimdall JWT
+  # for the service principal and audience in `entries`, so services need no
+  # Heimdall signing key. A service account missing from `entries` is denied.
+  # The `k8s_sa` authenticator (heimdall.mechanisms) trusts the cluster's
+  # service-account issuer, set per environment via SERVICE_TOKEN_SA_ISSUER in
+  # heimdall.env. Callers POST to `path` on Heimdall's decision port and read
+  # the token from the `Authorization` response header (`Bearer <jwt>`).
+  # The path must not be exposed by any external HTTPRoute. Keep
+  # SERVICE_TOKEN_SA_ISSUER defined in heimdall.env even while disabled: the
+  # k8s_sa authenticator is always loaded.
+  serviceTokens:
+    enabled: false
+    path: /internal/service-token
+    # entries:
+    #   - subject: system:serviceaccount:lfx:lfx-v2-committee-service
+    #     principal: lfx-v2-committee-service@clients
+    #     audience: lfx-v2-indexer-service
+    entries: []
+
   whoami:
     enabled: true
     resources:
@@ -223,6 +243,11 @@ heimdall:
     # Tracing Configuration
     HEIMDALLCFG_TRACING_ENABLED: "false"
     HEIMDALLCFG_SECRETS__RELOAD__ENABLED: "true"
+    # Issuer URL of the cluster's service-account tokens, used by the k8s_sa
+    # authenticator. Override per environment (for EKS, the cluster's OIDC
+    # issuer URL, e.g. https://oidc.eks.<region>.amazonaws.com/id/<ID>). The
+    # default is a placeholder and only matters when lfx.serviceTokens.enabled.
+    SERVICE_TOKEN_SA_ISSUER: "https://kubernetes.default.svc.cluster.local"
     OTEL_PROPAGATORS: jaeger
     OTEL_TRACES_EXPORTER: otlp
     OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: grpc
@@ -256,6 +281,25 @@ heimdall:
         type: anonymous
         config:
           subject: "_anonymous"
+      # Kubernetes service-account tokens, for the service-token rule only. The
+      # token must be projected with this audience. Never used by other rules.
+      - id: k8s_sa
+        type: jwt
+        config:
+          metadata_endpoint:
+            url: ${SERVICE_TOKEN_SA_ISSUER}/.well-known/openid-configuration
+            resolved_endpoints:
+              jwks_uri:
+                http_cache:
+                  enabled: true
+          validate_jwk: false
+          assertions:
+            audience:
+              - lfx-v2-heimdall
+            allowed_algorithms:
+              - RS256
+            issuers:
+              - ${SERVICE_TOKEN_SA_ISSUER}
       - id: oidc
         type: oauth2_introspection
         config:
@@ -345,6 +389,14 @@ heimdall:
         type: allow
       - id: deny_all
         type: deny
+      # Prototype for the service-token rule, which supplies the real allowlist
+      # from lfx.serviceTokens.entries. Denies everything if used unconfigured.
+      - id: service_token_policy
+        type: cel
+        config:
+          expressions:
+            - expression: "false"
+              message: service account is not allowed to request service tokens
       - id: json_content_type
         type: cel
         config:
