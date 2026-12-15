@@ -1,0 +1,97 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+
+# Asserts who holds groupsio_mailing_list's `auditor` relation. Every writer of
+# a list is also its auditor, including a user granted `writer` directly on the
+# list, so anything gated on `auditor` stays available to the people who manage
+# the list. Subscribers and the public do not become auditors.
+name: Groupsio mailing list auditor membership
+
+model_file: ../charts/lfx-platform/files/model.fga
+
+tuples:
+  - user: project:p1
+    relation: project
+    object: groupsio_service:svc1
+  - user: project:p1
+    relation: project
+    object: committee:c1
+  - user: user:service-writer
+    relation: writer
+    object: groupsio_service:svc1
+  - user: user:committee-writer
+    relation: writer
+    object: committee:c1
+
+  - user: groupsio_service:svc1
+    relation: groupsio_service
+    object: groupsio_mailing_list:list1
+  - user: committee:c1
+    relation: committee
+    object: groupsio_mailing_list:list1
+  - user: user:list-writer
+    relation: writer
+    object: groupsio_mailing_list:list1
+  - user: user:subscriber
+    relation: member
+    object: groupsio_mailing_list:list1
+  - user: user:*
+    relation: viewer
+    object: groupsio_mailing_list:list1
+
+  # A second list on the same service, with its own direct writer.
+  - user: groupsio_service:svc1
+    relation: groupsio_service
+    object: groupsio_mailing_list:list2
+  - user: user:other-list-writer
+    relation: writer
+    object: groupsio_mailing_list:list2
+
+tests:
+  - name: a direct list writer is an auditor of that list only
+    check:
+      - user: user:list-writer
+        object: groupsio_mailing_list:list1
+        assertions:
+          writer: true
+          auditor: true
+          viewer: true
+      - user: user:list-writer
+        object: groupsio_mailing_list:list2
+        assertions:
+          writer: false
+          auditor: false
+      - user: user:other-list-writer
+        object: groupsio_mailing_list:list1
+        assertions:
+          writer: false
+          auditor: false
+
+  - name: inherited writers were already auditors and still are
+    check:
+      - user: user:service-writer
+        object: groupsio_mailing_list:list1
+        assertions:
+          writer: true
+          auditor: true
+      - user: user:committee-writer
+        object: groupsio_mailing_list:list1
+        assertions:
+          writer: true
+          auditor: true
+
+  - name: subscribers and the public do not become auditors
+    check:
+      - user: user:subscriber
+        object: groupsio_mailing_list:list1
+        assertions:
+          member: true
+          viewer: true
+          writer: false
+          auditor: false
+      - user: user:unrelated
+        object: groupsio_mailing_list:list1
+        assertions:
+          viewer: true
+          writer: false
+          auditor: false
