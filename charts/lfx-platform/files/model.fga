@@ -239,7 +239,10 @@ type groupsio_mailing_list
     # @fgadoc:jtbd Manage Groups.io mailing list members
     define writer: [user] or writer from groupsio_service or writer from committee
     # @fgadoc:jtbd View Groups.io mailing list settings
-    define auditor: [user] or auditor from groupsio_service or auditor from committee
+    # Includes `writer` so a user granted writer directly on the list also has
+    # every read gated on auditor; writers from the service or committee
+    # already reach auditor through their parent's auditor.
+    define auditor: [user] or writer or auditor from groupsio_service or auditor from committee
     # @fgadoc:jtbd View a Groups.io mailing list & members
     # @fgadoc:jtbd View & download Groups.io artifacts
     define viewer: [user:*] or writer or auditor or member
